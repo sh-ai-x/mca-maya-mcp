@@ -5,6 +5,7 @@ description = "MCP server exposing Maya viewport/outliner screenshots and MCA Ed
 requires-python = ">=3.10"
 dependencies = [
     "mcp>=1.0.0,<2.0.0",
+    "anyio>=4.0.0",
 ]
 
 [build-system]

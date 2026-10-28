@@ -115,3 +115,74 @@ def read_discovery():
         )
 
     return {"port": port, "pid": pid}
+
+
+def call(method, params=None):
+    """
+    Send one JSON-RPC request to MCA Editor's Editor API and return its result.
+
+    :param str method: The JSON-RPC method name (e.g. ``execute_in_dcc``).
+    :param dict params: Keyword arguments for the method.
+    :return: The ``result`` field of the response.
+    :rtype: object
+    :raises EditorNotRunning: If discovery fails or the connection
+        cannot be made.
+    :raises EditorApiError: If the Editor API responds with an error,
+        or the response is empty/malformed.
+    """
+    discovery = read_discovery()
+    port = discovery["port"]
+
+    request = {"jsonrpc": "2.0", "method": method, "params": params or {}, "id": 1}
+    request_line = json.dumps(request) + "\n"
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(CONNECT_TIMEOUT_SECS)
+
+    try:
+        sock.connect((LOCAL_HOST, port))
+        sock.sendall(request_line.encode("utf-8"))
+
+        sock.settimeout(FIRST_RECV_TIMEOUT_SECS)
+        response_data = b""
+        while True:
+            try:
+                chunk = sock.recv(RECV_BUFFER_SIZE)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            response_data += chunk
+            sock.settimeout(IDLE_RECV_TIMEOUT_SECS)
+            if b"\n" in response_data:
+                break
+    except (ConnectionRefusedError, socket.timeout, OSError) as exc:
+        raise EditorNotRunning(
+            "Could not connect to MCA Editor's Editor API on port {}: {}. "
+            "Open MCA Editor in Maya and try again.".format(port, exc)
+        )
+    finally:
+        sock.close()
+
+    response_str = response_data.decode("utf-8", errors="replace").strip()
+    if not response_str:
+        raise EditorApiError(
+            "Empty response from MCA Editor's Editor API for method '{}'.".format(method)
+        )
+
+    try:
+        response = json.loads(response_str)
+    except json.JSONDecodeError as exc:
+        raise EditorApiError(
+            "Invalid JSON from MCA Editor's Editor API: {}".format(exc)
+        )
+
+    if "error" in response:
+        error = response["error"]
+        msg = error.get("message", "Unknown error") if isinstance(error, dict) else str(error)
+        raise EditorApiError(
+            "MCA Editor's Editor API returned an error for method "
+            "'{}': {}".format(method, msg)
+        )
+
+    return response.get("result")

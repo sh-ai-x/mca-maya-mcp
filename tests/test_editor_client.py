@@ -101,3 +101,74 @@ def test_call_raises_editor_not_running_on_connection_refused(tmp_path, monkeypa
 
     with pytest.raises(editor_client.EditorNotRunning):
         editor_client.call("some_method")
+
+
+import re
+
+
+def test_run_capture_script_returns_result_value(tmp_path, monkeypatch):
+    monkeypatch.setattr(editor_client, "_RESULT_DIR", str(tmp_path))
+
+    written_scripts = []
+
+    def _fake_call(method, params):
+        assert method == "execute_in_dcc"
+        full_script = params["code"]
+        written_scripts.append(full_script)
+        # Simulate Maya running the script: find the result file path
+        # the wrapper embedded, and write a success result to it --
+        # exactly what the real Maya-side exec would do.
+        match = re.search(r"'([^']+mcp_result_[^']+\.json)'", full_script)
+        result_path = match.group(1)
+        with open(result_path, "w") as f:
+            json.dump({"success": True, "result": "aGVsbG8="}, f)
+        return {"success": True}
+
+    monkeypatch.setattr(editor_client, "call", _fake_call)
+
+    value = editor_client.run_capture_script("# pretend maya code")
+    assert value == "aGVsbG8="
+
+
+def test_run_capture_script_raises_on_maya_side_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(editor_client, "_RESULT_DIR", str(tmp_path))
+
+    def _fake_call(method, params):
+        match = re.search(r"'([^']+mcp_result_[^']+\.json)'", params["code"])
+        result_path = match.group(1)
+        with open(result_path, "w") as f:
+            json.dump({"success": False, "error": "Outliner panel not found"}, f)
+        return {"success": True}
+
+    monkeypatch.setattr(editor_client, "call", _fake_call)
+
+    with pytest.raises(editor_client.EditorApiError, match="Outliner panel not found"):
+        editor_client.run_capture_script("# pretend maya code")
+
+
+def test_run_capture_script_times_out_if_no_result_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(editor_client, "_RESULT_DIR", str(tmp_path))
+    monkeypatch.setattr(editor_client, "_RESULT_POLL_MAX_WAIT_SECS", 0.3)
+    monkeypatch.setattr(editor_client, "call", lambda method, params: {"success": True})
+
+    with pytest.raises(editor_client.EditorApiError, match="Timed out"):
+        editor_client.run_capture_script("# pretend maya code")
+
+
+def test_run_capture_script_uses_unique_filenames(tmp_path, monkeypatch):
+    monkeypatch.setattr(editor_client, "_RESULT_DIR", str(tmp_path))
+    seen_paths = []
+
+    def _fake_call(method, params):
+        match = re.search(r"'([^']+mcp_result_[^']+\.json)'", params["code"])
+        result_path = match.group(1)
+        seen_paths.append(result_path)
+        with open(result_path, "w") as f:
+            json.dump({"success": True, "result": "x"}, f)
+        return {"success": True}
+
+    monkeypatch.setattr(editor_client, "call", _fake_call)
+
+    editor_client.run_capture_script("# a")
+    editor_client.run_capture_script("# b")
+    assert seen_paths[0] != seen_paths[1]

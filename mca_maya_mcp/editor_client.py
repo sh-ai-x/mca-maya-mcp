@@ -16,6 +16,8 @@ import json
 import os
 import socket
 import sys
+import tempfile
+import time
 
 # --- Discovery file location -------------------------------------------------
 
@@ -186,3 +188,82 @@ def call(method, params=None):
         )
 
     return response.get("result")
+
+
+_RESULT_DIR = os.path.join(tempfile.gettempdir(), "mca_mcp_results")
+_RESULT_POLL_INTERVAL_SECS = 0.1
+_RESULT_POLL_MAX_WAIT_SECS = 15.0
+
+
+def run_capture_script(code):
+    """
+    Run a Maya-side Python snippet via execute_in_dcc and return its result.
+
+    Appends code that writes ``_mcp_maya_results`` to a unique temp
+    JSON file, calls ``execute_in_dcc``, then polls for that file --
+    execute_in_dcc's own response does not reliably carry a return
+    value (the same limitation MCA Editor's bundled mcp_maya_server.py
+    works around the same way).
+
+    The snippet is expected to set a local variable named
+    ``_mcp_maya_results`` to the string it wants returned (e.g. a
+    base64-encoded PNG).
+
+    :param str code: Maya-side Python source. Must set
+        ``_mcp_maya_results`` to a string before finishing.
+    :return: The string value of ``_mcp_maya_results``.
+    :rtype: str
+    :raises EditorApiError: If the Maya-side code raises, the result
+        file never appears, or its contents are invalid.
+    """
+    os.makedirs(_RESULT_DIR, exist_ok=True)
+    result_id = "{:.6f}".format(time.time()).replace(".", "_")
+    result_path = os.path.join(_RESULT_DIR, "mcp_result_{}.json".format(result_id))
+    result_path_maya = result_path.replace("\\", "/")
+
+    full_script = (
+        code
+        + "\n"
+        + "import json as _mcp_json, traceback as _mcp_tb\n"
+        + "try:\n"
+        + "    with open('{outfile}', 'w') as _mcp_f:\n"
+        + "        _mcp_json.dump({{'success': True, "
+        + "'result': _mcp_maya_results}}, _mcp_f)\n"
+        + "except Exception as _mcp_e:\n"
+        + "    with open('{outfile}', 'w') as _mcp_f:\n"
+        + "        _mcp_json.dump({{'success': False, "
+        + "'error': str(_mcp_e)}}, _mcp_f)\n"
+    ).format(outfile=result_path_maya)
+
+    call("execute_in_dcc", {"code": full_script, "language": "python"})
+
+    elapsed = 0.0
+    while elapsed < _RESULT_POLL_MAX_WAIT_SECS:
+        if os.path.isfile(result_path):
+            try:
+                with open(result_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                time.sleep(_RESULT_POLL_INTERVAL_SECS)
+                elapsed += _RESULT_POLL_INTERVAL_SECS
+                continue
+
+            try:
+                os.remove(result_path)
+            except OSError:
+                pass
+
+            if data.get("success"):
+                return data.get("result")
+            raise EditorApiError(
+                "Maya-side capture failed: {}".format(data.get("error", "unknown error"))
+            )
+
+        time.sleep(_RESULT_POLL_INTERVAL_SECS)
+        elapsed += _RESULT_POLL_INTERVAL_SECS
+
+    raise EditorApiError(
+        "Timed out after {:.1f}s waiting for capture result at {}".format(
+            _RESULT_POLL_MAX_WAIT_SECS, result_path
+        )
+    )

@@ -1,0 +1,11 @@
+.superpowers/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+*_test.png
+viewport_test.png
+outliner_test.png

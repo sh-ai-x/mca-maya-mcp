@@ -131,19 +131,31 @@ def test_run_capture_script_returns_result_value(tmp_path, monkeypatch):
 
 
 def test_run_capture_script_raises_on_maya_side_error(tmp_path, monkeypatch):
+    """
+    A regression test for a real bug: the wrapper's try/except used to
+    only cover the line that writes the result file, not the user's
+    capture code itself. So when the capture code raised (e.g. Outliner
+    not open), the result file was never written at all, and the
+    caller saw a 15s timeout with no hint of the real error instead of
+    the actual message. This test executes the real generated
+    full_script with Python's own exec() -- simulating exactly what
+    MCA Editor's execute_in_dcc does -- instead of faking the result
+    file's contents, so it actually exercises the wrapper's error path.
+    """
     monkeypatch.setattr(editor_client, "_RESULT_DIR", str(tmp_path))
 
     def _fake_call(method, params):
-        match = re.search(r"'([^']+mcp_result_[^']+\.json)'", params["code"])
-        result_path = match.group(1)
-        with open(result_path, "w") as f:
-            json.dump({"success": False, "error": "Outliner panel not found"}, f)
+        # Simulate Maya: really exec() the generated script, the way
+        # MCA Editor's internal_maya_adapter.py does.
+        exec(compile(params["code"], "<fake-maya>", "exec"), {})
         return {"success": True}
 
     monkeypatch.setattr(editor_client, "call", _fake_call)
 
-    with pytest.raises(editor_client.EditorApiError, match="Outliner panel not found"):
-        editor_client.run_capture_script("# pretend maya code")
+    raising_code = "raise RuntimeError(\"Outliner panel 'outlinerPanel1' not found -- is it open?\")"
+
+    with pytest.raises(editor_client.EditorApiError, match="Outliner panel 'outlinerPanel1' not found"):
+        editor_client.run_capture_script(raising_code)
 
 
 def test_run_capture_script_times_out_if_no_result_file(tmp_path, monkeypatch):
@@ -157,6 +169,12 @@ def test_run_capture_script_times_out_if_no_result_file(tmp_path, monkeypatch):
 
 def test_run_capture_script_uses_unique_filenames(tmp_path, monkeypatch):
     monkeypatch.setattr(editor_client, "_RESULT_DIR", str(tmp_path))
+    # Freeze the clock so two calls land in the same tick -- this is what
+    # actually happens on Windows, where time.time() only advances every
+    # ~15.6ms (GetSystemTimeAsFileTime resolution). A time.time()-based
+    # filename collides here every time; a uuid-based one never does,
+    # regardless of clock resolution.
+    monkeypatch.setattr(editor_client.time, "time", lambda: 1234567.0)
     seen_paths = []
 
     def _fake_call(method, params):

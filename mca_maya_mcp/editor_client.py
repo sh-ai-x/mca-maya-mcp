@@ -18,6 +18,7 @@ import socket
 import sys
 import tempfile
 import time
+import uuid
 
 # --- Discovery file location -------------------------------------------------
 
@@ -192,7 +193,13 @@ def call(method, params=None):
 
 _RESULT_DIR = os.path.join(tempfile.gettempdir(), "mca_mcp_results")
 _RESULT_POLL_INTERVAL_SECS = 0.1
-_RESULT_POLL_MAX_WAIT_SECS = 15.0
+# execute_in_dcc() is synchronous -- by the time call() returns, Maya has
+# already finished running the script (and, with the fix above, always
+# writes the result file, success or failure). 5s is a generous margin
+# for filesystem caching delays, not a wait for Maya to still be working;
+# matches MCA Editor's own mcp_maya_server.py, which uses the same 5s
+# margin for this same synchronous path.
+_RESULT_POLL_MAX_WAIT_SECS = 5.0
 
 
 def run_capture_script(code):
@@ -217,23 +224,38 @@ def run_capture_script(code):
         file never appears, or its contents are invalid.
     """
     os.makedirs(_RESULT_DIR, exist_ok=True)
-    result_id = "{:.6f}".format(time.time()).replace(".", "_")
+    # uuid4, not a time.time()-based id: on Windows, time.time() only
+    # advances every ~15.6ms (GetSystemTimeAsFileTime resolution), so two
+    # calls landing in the same tick produced the same filename and could
+    # read/delete each other's result file.
+    result_id = uuid.uuid4().hex
     result_path = os.path.join(_RESULT_DIR, "mcp_result_{}.json".format(result_id))
     result_path_maya = result_path.replace("\\", "/")
 
+    # The capture code itself runs INSIDE the try (via exec() into a
+    # private namespace), not just the result-file write -- a previous
+    # version only wrapped the write, so an exception raised by the
+    # capture code itself (e.g. the Outliner panel not being open)
+    # propagated straight out of execute_in_dcc's exec() in Maya's
+    # __main__, the result file was never written, and the caller saw
+    # a 15s timeout instead of the real error.
+    #
+    # repr() on both the code and the output path handles all escaping
+    # (quotes, backslashes in the Windows temp path) the same way
+    # MCA Editor's own maya_adapter.py serializes arguments.
     full_script = (
-        code
-        + "\n"
-        + "import json as _mcp_json, traceback as _mcp_tb\n"
-        + "try:\n"
-        + "    with open('{outfile}', 'w') as _mcp_f:\n"
-        + "        _mcp_json.dump({{'success': True, "
-        + "'result': _mcp_maya_results}}, _mcp_f)\n"
-        + "except Exception as _mcp_e:\n"
-        + "    with open('{outfile}', 'w') as _mcp_f:\n"
-        + "        _mcp_json.dump({{'success': False, "
-        + "'error': str(_mcp_e)}}, _mcp_f)\n"
-    ).format(outfile=result_path_maya)
+        "import json as _mcp_json, traceback as _mcp_tb\n"
+        "_mcp_ns = {}\n"
+        "try:\n"
+        "    exec(compile(" + repr(code) + ", '<mca_maya_mcp_capture>', 'exec'), _mcp_ns)\n"
+        "    with open(" + repr(result_path_maya) + ", 'w') as _mcp_f:\n"
+        "        _mcp_json.dump({'success': True, "
+        "'result': _mcp_ns['_mcp_maya_results']}, _mcp_f)\n"
+        "except Exception as _mcp_e:\n"
+        "    with open(" + repr(result_path_maya) + ", 'w') as _mcp_f:\n"
+        "        _mcp_json.dump({'success': False, 'error': str(_mcp_e), "
+        "'traceback': _mcp_tb.format_exc()}, _mcp_f)\n"
+    )
 
     call("execute_in_dcc", {"code": full_script, "language": "python"})
 

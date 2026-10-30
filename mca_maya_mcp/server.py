@@ -1,7 +1,7 @@
 """
 MCA Maya MCP - MCP server.
 
-Exposes three tools to any MCP client (Claude Code, Codex CLI, ...):
+Exposes viewport/output and read-only Node Editor inspection tools to any MCP client (Claude Code, Codex CLI, ...):
     - capture_maya_viewport: screenshot of Maya's active viewport
     - capture_maya_outliner: screenshot of Maya's Outliner panel
     - read_mca_output: text from MCA Editor's Output panel
@@ -17,7 +17,7 @@ import anyio.to_thread
 from mcp.server.lowlevel import Server
 from mcp.types import ImageContent, TextContent, Tool
 
-from mca_maya_mcp import capture, editor_client
+from mca_maya_mcp import capture, editor_client, node_editor
 
 server = Server("mca-maya-mcp")
 
@@ -47,6 +47,10 @@ _TOOLS = [
         },
     ),
 ]
+
+
+_TOOLS.extend(node_editor.tool_definitions())
+_NODE_TOOLS = {tool.name for tool in node_editor.tool_definitions()}
 
 
 @server.list_tools()
@@ -105,6 +109,10 @@ async def handle_call_tool(name, arguments):
             editor_client.call, "get_output_text", {"max_lines": max_lines}
         )
         return [TextContent(type="text", text=text or "")]
+
+    if name in _NODE_TOOLS:
+        text = await anyio.to_thread.run_sync(node_editor.dispatch, name, arguments)
+        return [TextContent(type="text", text=text)]
 
     raise ValueError("Unknown tool: '{}'".format(name))
 

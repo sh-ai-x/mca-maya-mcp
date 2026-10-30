@@ -11,10 +11,10 @@ from mca_maya_mcp import server, editor_client, capture
 from mcp.types import ImageContent, TextContent
 
 
-def test_list_tools_returns_three_tools():
+def test_list_tools_returns_eight_tools():
     tools = asyncio.run(server.handle_list_tools())
     names = {t.name for t in tools}
-    assert names == {"capture_maya_viewport", "capture_maya_outliner", "read_mca_output"}
+    assert names == {"capture_maya_viewport", "capture_maya_outliner", "read_mca_output", "get_maya_node_editor_documentation", "list_maya_node_types", "inspect_maya_node_type", "inspect_maya_graph", "inspect_maya_node"}
 
 
 def test_call_tool_viewport_returns_image_content(monkeypatch):

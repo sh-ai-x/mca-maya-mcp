@@ -69,3 +69,19 @@ Confirmed working end-to-end through a real Claude Code session
 against a live Maya + MCA Editor instance: all three tools returned
 correct, non-blank results (viewport and Outliner screenshots matched
 the actual scene; Output panel text matched Maya's Script Editor).
+
+## Maya 2024 Node Editor tools
+
+Five additional tools (eight total), using the existing MCA Editor API:
+
+- `get_maya_node_editor_documentation`: official Maya 2024 ENU text; source is `menus`, `marking_menus`, `preferences`, `command`, or `node` (requires `node_type`). Returns source URL, line numbers, search and pagination. Internet required. Successful pages are cached until MCP server restart.
+- `list_maya_node_types`: registered types, including loaded plugins. Optional `include_abstract`. Does not load plugins or create nodes.
+- `inspect_maya_node_type(node_type)`: class attributes, input/output flags, structure, supported defaults/ranges/enums, classification, plugin and documentation URL.
+- `inspect_maya_graph`: `scope` is `scene`, `selection`, or `editor` (active tab). Returns node paths/types and available editor names. Specify `editor` if multiple are open. Does not open windows or switch tabs.
+- `inspect_maya_node(node)`: instance attributes (including dynamic ones), incoming/outgoing plug pairs and optional `include_values`. Values can evaluate the dependency graph. Bulk/array values are skipped. Strings over 4096 characters are truncated and marked. Connection arrays alternate local and remote plugs; compound/child relationships can repeat.
+
+All tools support case-insensitive `search`, `offset=0`, `limit=100` (1-200). Follow `next_offset` until null to collect all pages. Live queries require Maya 2024 and MCA Editor; documentation lookup works independently. No extra dependencies or configuration changes. Restart MCP client/server to discover tools after installation.
+
+Coverage: official documented menu/toolbar, contextual marking menus, preferences and command flags, plus registered Maya types and the current scene. Dynamic/plugin UI entries are not guaranteed. Unloaded/uninstalled plugin types cannot be inspected. Autodesk documentation may not exist for plugin nodes; failures return MCP errors, never invented descriptions. Class attributes exclude instance dynamic attributes. Scene pages are not a snapshot; collect while scene edits are paused.
+
+Examples: types `{"search":"multiply"}`; type `{"node_type":"multiplyDivide"}`; reference `{"source":"node","node_type":"multiplyDivide"}`; graph `{"scope":"editor"}`; node `{"node":"|group|node","include_values":true}`.

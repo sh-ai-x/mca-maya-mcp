@@ -49,8 +49,9 @@ _TOOLS = [
 ]
 
 
-_TOOLS.extend(node_editor.tool_definitions())
-_NODE_TOOLS = {tool.name for tool in node_editor.tool_definitions()}
+_NODE_TOOL_DEFINITIONS = node_editor.tool_definitions()
+_TOOLS.extend(_NODE_TOOL_DEFINITIONS)
+_NODE_TOOLS = {tool.name for tool in _NODE_TOOL_DEFINITIONS}
 
 
 @server.list_tools()

@@ -23,24 +23,38 @@ def attr_info(obj):
     return result
 
 
-def connection_details(connected_plugs, attribute_name):
-    """Use existing API plugs, including indexed array/compound descendants."""
-    result = dict(incoming=[], outgoing=[])
+def attribute_page(attributes, search, offset, limit):
+    """Build detailed metadata only for the requested page."""
+    matches = [a for a in attributes if search in om.MFnAttribute(a).name.lower()]
+    result = page(matches, offset, limit)
+    result['items'] = [attr_info(a) for a in result['items']]
+    return result
+
+
+def connection_index(connected_plugs, attribute_names):
+    """Index existing connections once, including array/compound ancestors."""
+    result = {name: dict(incoming=[], outgoing=[]) for name in attribute_names}
     for local in connected_plugs:
         ancestor = local
+        names = set()
         while True:
-            if om.MFnAttribute(ancestor.attribute()).name == attribute_name:
-                for direction, destination, source in (('incoming', True, False),
-                                                       ('outgoing', False, True)):
-                    for remote in local.connectedTo(destination, source):
-                        result[direction].extend([local.name(), remote.name()])
-                break
+            name = om.MFnAttribute(ancestor.attribute()).name
+            if name in result:
+                names.add(name)
             if ancestor.isChild:
                 ancestor = ancestor.parent()
             elif ancestor.isElement:
                 ancestor = ancestor.array()
             else:
                 break
+        if names:
+            for direction, destination, source in (('incoming', True, False),
+                                                   ('outgoing', False, True)):
+                pairs = []
+                for remote in local.connectedTo(destination, source):
+                    pairs.extend([local.name(), remote.name()])
+                for name in names:
+                    result[name][direction].extend(pairs)
     return result
 
 
@@ -57,8 +71,8 @@ def inspect(action, p):
     elif action == 'type':
         name = p['node_type']
         cls = om.MNodeClass(name)
-        attrs = [attr_info(cls.attribute(i)) for i in range(cls.attributeCount)]
-        result = page([a for a in attrs if search in a['name'].lower()], offset, limit)
+        result = attribute_page((cls.attribute(i) for i in range(cls.attributeCount)),
+                                search, offset, limit)
         for a in result['items']:
             for flag in ('attributeType', 'listDefault', 'listEnum', 'minimum', 'maximum', 'softMin', 'softMax'):
                 try:
@@ -98,16 +112,20 @@ def inspect(action, p):
         selection = om.MSelectionList()
         selection.add(node)
         fn = om.MFnDependencyNode(selection.getDependNode(0))
-        attrs = [attr_info(fn.attribute(i)) for i in range(fn.attributeCount())]
-        result = page([a for a in attrs if search in a['name'].lower()], offset, limit)
-        connected_plugs = fn.getConnections()
+        result = attribute_page((fn.attribute(i) for i in range(fn.attributeCount())),
+                                search, offset, limit)
+        try:
+            connections = connection_index(fn.getConnections(), [a['name'] for a in result['items']])
+            connection_error = None
+        except Exception as exc:
+            connections, connection_error = {}, str(exc)
         for a in result['items']:
             plug = node + '.' + a['name']
             a['connections_format'] = 'Alternating local plug, remote plug; includes array/compound descendants.'
-            try:
-                a['connections'] = connection_details(connected_plugs, a['name'])
-            except Exception as exc:
-                a['connection_query_error'] = str(exc)
+            if connection_error is None:
+                a['connections'] = connections[a['name']]
+            else:
+                a['connection_query_error'] = connection_error
             try:
                 if not cmds.objExists(plug):
                     a['value_status'] = 'No directly addressable plug; array descendants require element indices.'

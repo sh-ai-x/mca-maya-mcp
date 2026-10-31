@@ -22,9 +22,24 @@ pip install -e .
 - `capture_maya_outliner` -- screenshot of the Outliner panel.
 - `read_mca_output(max_lines=100)` -- recent text from the Output panel.
 
-All three require MCA Editor to be open in Maya. If it isn't, each
-tool returns a text error explaining that, instead of hanging or
-crashing.
+These live tools require MCA Editor's registered API and internal server.
+A missing discovery file reports a connection problem; it does not prove
+that Maya or the editor UI is closed.
+
+## Doctor and recovery
+
+```powershell
+python -m mca_maya_mcp.doctor
+python -m mca_maya_mcp.recover --port 50007 --timeout 60
+python -m mca_maya_mcp.doctor
+```
+
+Doctor tests each tool separately, preserves timestamped failure/recovery
+history and can inspect live stacks with `--stack-tool PATH_TO_PY_SPY`.
+Recovery is explicit and requires an existing Maya command port; Maya may
+ask you to approve the intended command. It never bypasses that confirmation.
+Read [the diagnostic guide](docs/doctor.md) for evidence codes, limitations,
+exit codes and the verified incident analysis.
 
 ## Register with Claude Code
 

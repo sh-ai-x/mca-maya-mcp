@@ -91,8 +91,10 @@ def read_discovery():
     """
     if not os.path.isfile(DISCOVERY_FILE):
         raise EditorNotRunning(
-            "MCA Editor is not running (no discovery file at {}). "
-            "Open MCA Editor in Maya and try again.".format(DISCOVERY_FILE)
+            "MCA Editor API discovery unavailable (no discovery file at {}). "
+            "This does not prove Maya or MCA Editor is closed. "
+            "Open MCA Editor or run the recovery helper, then run "
+            "python -m mca_maya_mcp.doctor.".format(DISCOVERY_FILE)
         )
 
     try:
@@ -103,7 +105,11 @@ def read_discovery():
             "Could not read MCA Editor discovery file: {}".format(exc)
         )
 
+    if not isinstance(data, dict):
+        raise EditorNotRunning("Could not read MCA Editor discovery: expected a JSON object")
     pid = data.get("pid")
+    if pid is not None and (type(pid) is not int or pid <= 0):
+        raise EditorNotRunning("Could not read MCA Editor discovery: pid must be a positive integer")
     if pid and not _is_process_alive(pid):
         raise EditorNotRunning(
             "MCA Editor discovery file refers to a process that is no "
@@ -112,9 +118,9 @@ def read_discovery():
         )
 
     port = data.get("port")
-    if not port:
+    if type(port) is not int or not 1 <= port <= 65535:
         raise EditorNotRunning(
-            "MCA Editor discovery file at {} has no port.".format(DISCOVERY_FILE)
+            "Could not read MCA Editor discovery file at {}: port must be an integer in 1..65535.".format(DISCOVERY_FILE)
         )
 
     return {"port": port, "pid": pid}
@@ -257,7 +263,9 @@ def run_capture_script(code):
         "'traceback': _mcp_tb.format_exc()}, _mcp_f)\n"
     )
 
-    call("execute_in_dcc", {"code": full_script, "language": "python"})
+    execution = call("execute_in_dcc", {"code": full_script, "language": "python"})
+    if isinstance(execution, dict) and execution.get("success") is False:
+        raise EditorApiError("Maya execution rejected: {}".format(execution.get("error", "unknown error")))
 
     elapsed = 0.0
     while elapsed < _RESULT_POLL_MAX_WAIT_SECS:
